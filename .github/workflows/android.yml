@@ -1,0 +1,63 @@
+name: Construir APK de THEOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Si subiste el proyecto como un .zip, se descomprime aquí. Si subiste las carpetas, se usan tal cual.
+      - name: Preparar proyecto
+        run: |
+          if [ -f settings.gradle.kts ]; then
+            echo "PROY=." >> "$GITHUB_ENV"
+          else
+            ZIP=$(ls *.zip | head -1)
+            echo "Descomprimiendo $ZIP"
+            mkdir -p _proy
+            unzip -q "$ZIP" -d _proy
+            D=$(dirname "$(find _proy -name settings.gradle.kts | head -1)")
+            echo "PROY=$D" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Generar APK (debug)
+        working-directory: ${{ env.PROY }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Pruebas unitarias (no bloquean el APK)
+        working-directory: ${{ env.PROY }}
+        continue-on-error: true
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Guardar APK como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: THEOS-apk
+          path: ${{ env.PROY }}/app/build/outputs/apk/debug/*.apk
+
+      # Publica el APK como "Release" para poder descargarlo directo desde el teléfono.
+      - name: Publicar release con el APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: THEOS APK ${{ github.run_number }}
+          files: ${{ env.PROY }}/app/build/outputs/apk/debug/*.apk
